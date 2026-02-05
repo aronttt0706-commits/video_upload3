@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>上传视频</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 24px; background: #f7f7f8; }
+    .container { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 24px; }
+    h1 { font-size: 20px; margin: 0 0 16px; }
+    .row { display: flex; gap: 12px; align-items: center; }
+    input[type=file] { flex: 1; }
+    button { padding: 8px 16px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    .actions { display: none; }
+    .status { margin-top: 16px; font-size: 14px; color: #374151; }
+    .progress { height: 8px; width: 100%; background: #e5e7eb; border-radius: 8px; overflow: hidden; margin-top: 12px; }
+    .bar { height: 100%; width: 0%; background: #10b981; transition: width .2s ease; }
+    .link { margin-top: 12px; display: none; }
+    a { color: #2563eb; text-decoration: none; }
+    .items { margin-top: 16px; display: grid; grid-template-columns: 1fr; gap: 12px; }
+    .thumb { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #111; background-size: cover; background-position: center; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+    .thumb .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: linear-gradient(to top, rgba(0,0,0,.35), rgba(0,0,0,.05)); }
+    .thumb .btn { width: 64px; height: 64px; border-radius: 50%; background: rgba(255,255,255,.9); display: grid; place-items: center; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+    .thumb .btn svg { width: 32px; height: 32px; fill: #111; transform: translateX(2px); }
+    .thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+    .controls { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+    .controls button { padding: 6px 10px; border: 0; border-radius: 8px; background: #ef4444; color: #fff; cursor: pointer; }
+    .modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: center; justify-content: center; }
+    .modal.open { display: flex; }
+    .dialog { width: 320px; background: #fff; border-radius: 12px; border: 1px solid #e5e7eb; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 16px; }
+    .dialog h2 { font-size: 16px; margin: 0 0 12px; }
+    .dialog .actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .dialog .actions button { padding: 6px 12px; border: 0; border-radius: 8px; cursor: pointer; }
+    .dialog .actions .confirm { background: #ef4444; color: #fff; }
+    .dialog .actions .cancel { background: #e5e7eb; color: #111; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>上传视频</h1>
+    <div class="row">
+      <input id="file" type="file" accept="video/*">
+      <button id="upload" type="button">上传</button>
+    </div>
+    <div class="actions"></div>
+    <div class="progress"><div class="bar" id="bar"></div></div>
+    <div class="status" id="status">请选择一个视频文件</div>
+    <div class="link" id="link"><a id="a" href="#" target="_blank">查看已上传文件</a></div>
+    <div class="items" id="items"></div>
+    <div class="modal" id="deleteModal">
+      <div class="dialog">
+        <h2>确认删除该视频？</h2>
+        <div class="actions">
+          <button class="cancel" id="modalCancel" type="button">取消</button>
+          <button class="confirm" id="modalConfirm" type="button">删除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const fileInput = document.getElementById("file");
+    const uploadBtn = document.getElementById("upload");
+    const statusEl = document.getElementById("status");
+    const bar = document.getElementById("bar");
+    const link = document.getElementById("link");
+    const a = document.getElementById("a");
+    const items = document.getElementById("items");
+    const deleteModal = document.getElementById("deleteModal");
+    const modalCancel = document.getElementById("modalCancel");
+    const modalConfirm = document.getElementById("modalConfirm");
+    let lastUploaded = null;
+    let pendingDelete = null;
+    function renderItem(path, filename) {
+      const block = document.createElement("div");
+      const card = document.createElement("div");
+      card.className = "thumb";
+      card.dataset.fn = filename;
+      const vid = document.createElement("video");
+      vid.src = path;
+      vid.controls = true;
+      card.appendChild(vid);
+      const ctrls = document.createElement("div");
+      ctrls.className = "controls";
+      const delBtn = document.createElement("button");
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", () => {
+        pendingDelete = { filename, block };
+        deleteModal.classList.add("open");
+      });
+      ctrls.appendChild(delBtn);
+      block.appendChild(card);
+      block.appendChild(ctrls);
+      items.prepend(block);
+      return block;
+    }
+    function reset() {
+      statusEl.textContent = "请选择一个视频文件";
+      bar.style.width = "0%";
+      link.style.display = "none";
+    }
+    function updateProgress(p) {
+      bar.style.width = p + "%";
+    }
+    function startUpload(file) {
+      reset();
+      if (!file) { statusEl.textContent = "未选择文件"; return; }
+      if (!file.type || !file.type.startsWith("video/")) { statusEl.textContent = "文件类型无效"; return; }
+      uploadBtn.disabled = true;
+      statusEl.textContent = "开始上传";
+      const form = new FormData();
+      form.append("file", file);
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/upload", true);
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const p = Math.round((e.loaded / e.total) * 100);
+          updateProgress(p);
+          statusEl.textContent = "上传中 " + p + "%";
+        }
+      };
+      xhr.onreadystatechange = () => {
+        if (xhr.readyState === 4) {
+          uploadBtn.disabled = false;
+          if (xhr.status === 200) {
+            const res = JSON.parse(xhr.responseText);
+            statusEl.textContent = "上传成功: " + res.filename;
+            link.style.display = "none";
+            a.removeAttribute("href");
+            const card = renderItem(res.path, res.filename);
+            lastUploaded = { filename: res.filename, path: res.path, card };
+          } else {
+            let msg = "上传失败";
+            try {
+              const err = JSON.parse(xhr.responseText);
+              if (err && err.error) msg = "错误: " + err.error;
+            } catch {}
+            statusEl.textContent = msg;
+            updateProgress(0);
+          }
+        }
+      };
+      xhr.send(form);
+    }
+    uploadBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files && fileInput.files[0];
+      startUpload(file);
+    });
+    modalCancel.addEventListener("click", () => {
+      pendingDelete = null;
+      deleteModal.classList.remove("open");
+    });
+    modalConfirm.addEventListener("click", () => {
+      if (!pendingDelete) return;
+      const { filename, block } = pendingDelete;
+      fetch("/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename })
+      }).then((r) => {
+        if (r.ok) {
+          if (block && block.remove) block.remove();
+          statusEl.textContent = "已删除: " + filename;
+          link.style.display = "none";
+          a.removeAttribute("href");
+          fileInput.value = "";
+          lastUploaded = null;
+        } else {
+          statusEl.textContent = "删除失败: " + filename;
+        }
+        pendingDelete = null;
+        deleteModal.classList.remove("open");
+      }).catch(() => {
+        statusEl.textContent = "删除失败: " + filename;
+        pendingDelete = null;
+        deleteModal.classList.remove("open");
+      });
+    });
+  </script>
+</body>
+</html>
